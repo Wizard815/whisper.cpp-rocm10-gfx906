@@ -61,7 +61,6 @@ bool ggml_common_quantize_0(
         case GGML_FTYPE_UNKNOWN:
         case GGML_FTYPE_ALL_F32:
         case GGML_FTYPE_MOSTLY_F16:
-        case GGML_FTYPE_MOSTLY_F8_E4M3:
         case GGML_FTYPE_MOSTLY_Q4_1_SOME_F16:
         case GGML_FTYPE_MOSTLY_IQ2_XXS:
         case GGML_FTYPE_MOSTLY_IQ2_XS:
@@ -77,6 +76,7 @@ bool ggml_common_quantize_0(
         case GGML_FTYPE_MOSTLY_NVFP4:
         case GGML_FTYPE_MOSTLY_Q1_0:
         case GGML_FTYPE_MOSTLY_Q2_0:
+        case GGML_FTYPE_MOSTLY_F8_E4M3:
                 {
                     fprintf(stderr, "%s: invalid model type %d\n", __func__, ftype);
                     return false;
@@ -108,6 +108,11 @@ bool ggml_common_quantize_0(
 
         if (finp.eof()) {
             break;
+        }
+
+        if (n_dims < 0 || n_dims > 4) {
+            fprintf(stderr, "%s: invalid n_dims %d in model file (expected 0 <= n_dims <= 4)\n", __func__, n_dims);
+            return false;
         }
 
         int32_t nelements = 1;
@@ -197,7 +202,6 @@ bool ggml_common_quantize_0(
                     } break;
                 case GGML_TYPE_F32:
                 case GGML_TYPE_F16:
-                case GGML_TYPE_F8_E4M3:
                 case GGML_TYPE_I8:
                 case GGML_TYPE_I16:
                 case GGML_TYPE_I32:
@@ -221,6 +225,7 @@ bool ggml_common_quantize_0(
                 case GGML_TYPE_NVFP4:
                 case GGML_TYPE_Q1_0:
                 case GGML_TYPE_Q2_0:
+                case GGML_TYPE_F8_E4M3:
                 case GGML_TYPE_COUNT:
                     {
                         fprintf(stderr, "%s: unsupported quantization type %d (%s)\n", __func__, ttype, ggml_type_name((ggml_type) ttype));

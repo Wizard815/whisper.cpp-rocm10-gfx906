@@ -762,18 +762,24 @@ static void output_json(
                             std::string        text;
                             whisper_token_data data;
                             int64_t            t1;
+                            int64_t            dtw_t0;
+                            int64_t            dtw_t1;
                         };
                         std::vector<merged_token> merged;
                         merged.reserve(n);
                         for (int j = 0; j < n; ) {
                             auto tok = whisper_full_get_token_data(ctx, i, j);
-                            merged_token m{ whisper_token_to_str(ctx, tok.id), tok, tok.t1 };
+                            merged_token m{ whisper_token_to_str(ctx, tok.id), tok, tok.t1,
+                                whisper_full_get_token_dtw_t0(ctx, i, j), whisper_full_get_token_dtw_t1(ctx, i, j) };
                             ++j;
                             while (j < n && utf8_trailing_bytes_needed(m.text) > 0) {
                                 auto tok_next = whisper_full_get_token_data(ctx, i, j);
                                 m.text += whisper_token_to_str(ctx, tok_next.id);
                                 if (tok_next.t1 > -1) {
                                     m.t1 = tok_next.t1;
+                                }
+                                if (tok_next.t_dtw > -1) {
+                                    m.dtw_t1 = whisper_full_get_token_dtw_t1(ctx, i, j);
                                 }
                                 ++j;
                             }
@@ -791,7 +797,8 @@ static void output_json(
                                 }
                                 value_i("id", mt.data.id, false);
                                 value_f("p", mt.data.p, false);
-                                value_f("t_dtw", mt.data.t_dtw, true);
+                                value_i("t_dtw_start", mt.dtw_t0, false);
+                                value_i("t_dtw", mt.dtw_t1, true);
                             end_obj(j == (nm - 1));
                         }
                         end_arr(!params.diarize && !params.tinydiarize);
@@ -809,6 +816,20 @@ static void output_json(
 
         end_arr(true);
     end_obj(true);
+}
+
+// helper to quote a string for bash
+static std::string quote(const std::string & s) {
+    std::string out = "'";
+    for (size_t i = 0; i < s.size(); ++i) {
+        if (s[i] == '\'') {
+            out += "'\\''";
+        } else {
+            out += s[i];
+        }
+    }
+    out += "'";
+    return out;
 }
 
 // karaoke video generation
@@ -833,7 +854,7 @@ static bool output_wts(struct whisper_context * ctx, std::ostream & fout, const 
         return false;
     }
 
-    fout << "ffmpeg -i " << fname_inp << " -f lavfi -i color=size=1200x120:duration=" << t_sec << ":rate=25:color=black -filter_script:v " << fname_filters;
+    fout << "ffmpeg -i " << quote(fname_inp) << " -f lavfi -i color=size=1200x120:duration=" << t_sec << ":rate=25:color=black -filter_script:v " << quote(fname_filters);
 
     for (int i = 0; i < whisper_full_n_segments(ctx); i++) {
         const int64_t t0 = whisper_full_get_segment_t0(ctx, i);
@@ -927,12 +948,12 @@ static bool output_wts(struct whisper_context * ctx, std::ostream & fout, const 
         }
     }
 
-    fout << " -c:v libx264 -pix_fmt yuv420p -y " << fname_inp << ".mp4" << "\n";
+    fout << " -c:v libx264 -pix_fmt yuv420p -y " << quote(std::string(fname_inp) + ".mp4") << "\n";
 
     fout << "\n\n";
-    fout << "echo \"Your video has been saved to " << fname_inp << ".mp4\"" << "\n";
+    fout << "echo \"Your video has been saved to \" " << quote(std::string(fname_inp) + ".mp4") << "\n";
     fout << "\n";
-    fout << "echo \"  ffplay " << fname_inp << ".mp4\"\n";
+    fout << "echo \"  ffplay \" " << quote(std::string(fname_inp) + ".mp4") << "\n";
     fout << "\n";
 
     fprintf(stderr, "# %s: run 'source %s' to generate karaoke video\n", __func__, fname_out);
