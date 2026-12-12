@@ -990,6 +990,7 @@ static bool whisper_kv_cache_init(
     cache.buffer = ggml_backend_alloc_ctx_tensors(ctx, backend);
     if (!cache.buffer) {
         WHISPER_LOG_ERROR("%s: failed to allocate memory for the kv cache\n", __func__);
+        ggml_free(ctx);
         return false;
     }
 
@@ -1002,6 +1003,7 @@ static bool whisper_kv_cache_init(
 
 static void whisper_kv_cache_free(struct whisper_kv_cache & cache) {
     ggml_backend_buffer_free(cache.buffer);
+    cache.buffer = nullptr;
 }
 
 static bool whisper_kv_cache_find_slot(
@@ -6561,8 +6563,10 @@ static void whisper_process_logits(
         }
     }
 
-    // compute probs
-    whisper_compute_probs(logits, n_logits, logprobs, probs);
+    // The greedy sampler only needs timestamp probabilities and new record maxima.
+    if (params.strategy != WHISPER_SAMPLING_GREEDY || !(temperature < 1e-6f)) {
+        whisper_compute_probs(logits, n_logits, logprobs, probs);
+    }
 
 #if 0
     // print first 100 logits - token string : logit
@@ -6636,7 +6640,7 @@ static whisper_token_data whisper_sample_token(
       const whisper_decoder & decoder,
                        bool   best) {
     whisper_token_data result = {
-        0, 0, 0.0f, 0.0f, 0.0f, 0.0f, -1, -1, -1, 0.0f,
+        0, 0, 0.0f, 0.0f, 0.0f, 0.0f, -1, -1, -1, 0.0f, -1,
     };
 
     const auto & vocab = ctx.vocab;
@@ -6651,13 +6655,10 @@ static whisper_token_data whisper_sample_token(
         double max_ts = 0.0;
 
         for (int i = vocab.token_beg; i < n_logits; i++) {
-            if (probs[i] == -INFINITY) {
-                continue;
-            }
-
-            sum_ts += probs[i];
-            if (max_ts < probs[i]) {
-                max_ts = probs[i];
+            const float p = best ? expf(logprobs[i]) : probs[i];
+            sum_ts += p;
+            if (max_ts < p) {
+                max_ts = p;
                 result.tid = i;
             }
         }
@@ -6667,10 +6668,18 @@ static whisper_token_data whisper_sample_token(
     }
 
     if (best) {
+        float highest = -INFINITY;
         for (int i = 0; i < n_logits; ++i) {
-            if (result.p < probs[i]) {
+            const float lp = logprobs[i];
+            if (!(lp > highest)) {
+                continue;
+            }
+            highest = lp;
+            // Compare rounded probabilities too, so equal expf results keep the earlier token.
+            const float p = expf(lp);
+            if (result.p < p) {
                 result.id   = i;
-                result.p    = probs[i];
+                result.p    = p;
                 result.plog = logprobs[i];
             }
         }
@@ -6735,7 +6744,7 @@ static std::vector<whisper_token_data> whisper_sample_token_topk(
         const auto id = dist(decoder.rng);
         //printf("XXX %d %d %f %f %f %f\n", id, tid, probs[id], logprobs[id], pt, ptsum);
 
-        result.push_back({ id, tid, probs[id], logprobs[id], pt, ptsum, -1, -1, -1, 0.0f, });
+        result.push_back({ id, tid, probs[id], logprobs[id], pt, ptsum, -1, -1, -1, 0.0f, -1, });
 
         if (result[i].id >= vocab.token_beg) {
             result[i].tid = result[i].id;
@@ -6992,7 +7001,11 @@ int whisper_full_with_state(
             }
         }
 
-        const auto lang_id = whisper_lang_auto_detect_internal(ctx, state, 0, params.n_threads, probs.data(), params.abort_callback, params.abort_callback_user_data);
+        // detect the language at the requested offset, so that it matches the audio that will be transcribed
+        // if the offset is outside of the audio fall back to 0 and let the "input is too short" check below handle it
+        const int lang_offset_ms = (params.offset_ms >= 0 && params.offset_ms/10 < state->mel.n_len_org) ? params.offset_ms : 0;
+
+        const auto lang_id = whisper_lang_auto_detect_internal(ctx, state, lang_offset_ms, params.n_threads, probs.data(), params.abort_callback, params.abort_callback_user_data);
         if (lang_id < 0) {
             WHISPER_LOG_ERROR("%s: failed to auto-detect language\n", __func__);
             return -3;
@@ -7315,13 +7328,20 @@ int whisper_full_with_state(
 
                     // overallocate to workaround KV cache fragmentation issues
                     const int factor = n_decoders_cur > 1 ? n_decoders_cur + 2 : 1;
+                    const int n_ctx  = GGML_PAD(ctx->model.hparams.n_text_ctx, 256);
 
                     if (!whisper_kv_cache_init(state->kv_self, state->backends[0], ctx->itype,
                                 ctx->model.hparams.n_text_state,
                                 ctx->model.hparams.n_text_layer,
-                                GGML_PAD(ctx->model.hparams.n_text_ctx, 256)*factor)) {
+                                n_ctx*factor)) {
                         WHISPER_LOG_ERROR("%s: whisper_kv_cache_init() failed for self-attention cache\n", __func__);
-                        whisper_free_state(state);
+                        // Re-init the kv cache to its initial state as we freed it above.
+                        if (!whisper_kv_cache_init(state->kv_self, state->backends[0], ctx->itype,
+                                    ctx->model.hparams.n_text_state,
+                                    ctx->model.hparams.n_text_layer,
+                                    n_ctx)) {
+                            WHISPER_LOG_ERROR("%s: failed to restore the default KV cache\n", __func__);
+                        }
                         return -7;
                     }
 
@@ -8317,6 +8337,30 @@ int64_t whisper_full_get_token_t1(struct whisper_context * ctx, int i_segment, i
     return whisper_full_get_token_t1_from_state(ctx->state, i_segment, i_token);
 }
 
+int64_t whisper_full_get_token_dtw_t0_from_state(struct whisper_state * state, int i_segment, int i_token) {
+    const int64_t t0 = state->result_all[i_segment].tokens[i_token].t_dtw_start;
+    if (t0 < 0 || !state->has_vad_segments || state->vad_segments.empty()) {
+        return t0;
+    }
+    return whisper_map_token_time_segment_aware(t0, state->vad_segments);
+}
+
+int64_t whisper_full_get_token_dtw_t0(struct whisper_context * ctx, int i_segment, int i_token) {
+    return whisper_full_get_token_dtw_t0_from_state(ctx->state, i_segment, i_token);
+}
+
+int64_t whisper_full_get_token_dtw_t1_from_state(struct whisper_state * state, int i_segment, int i_token) {
+    const int64_t t1 = state->result_all[i_segment].tokens[i_token].t_dtw;
+    if (t1 < 0 || !state->has_vad_segments || state->vad_segments.empty()) {
+        return t1;
+    }
+    return whisper_map_token_time_segment_aware(t1, state->vad_segments);
+}
+
+int64_t whisper_full_get_token_dtw_t1(struct whisper_context * ctx, int i_segment, int i_token) {
+    return whisper_full_get_token_dtw_t1_from_state(ctx->state, i_segment, i_token);
+}
+
 int whisper_full_n_vad_segments_from_state(struct whisper_state * state) {
     return (int) state->vad_segments.size();
 }
@@ -9291,8 +9335,10 @@ static void whisper_exp_compute_token_level_timestamps_dtw(
 
     ggml_tensor * alignment = dtw_and_backtrace(gctx, w);
 
-    // Place timestamps on segments
+    // Place timestamps on segments. Each step of the path to the next row ends the
+    // current text token and starts the next one; the first one starts at seek.
     int32_t last_v = 0;
+    int64_t last_t = seek;
     auto seg_i = state->result_all.begin() + i_segment;
     auto tok_i = seg_i->tokens.begin();
     for (int i = 0; i < alignment->ne[1]; ++i) {
@@ -9311,7 +9357,9 @@ static void whisper_exp_compute_token_level_timestamps_dtw(
                 }
             }
 
+            tok_i->t_dtw_start = last_t;
             tok_i->t_dtw = timestamp;
+            last_t = timestamp;
             ++tok_i;
             if (tok_i == seg_i->tokens.end()) {
                 ++seg_i;
