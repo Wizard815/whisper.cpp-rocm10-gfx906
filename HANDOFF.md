@@ -2,7 +2,7 @@
 
 State on 2026-12-24.
 
-**Which branch to start from:** `handoff`. Pull requests go into `handoff` too, see "Branches and pull requests". `master` holds what the owner has approved.
+**Which branch to start from:** `handoff`. Finished work goes from there to `master`, see "Branches and pull requests".
 
 ## What this is
 
@@ -15,16 +15,30 @@ Fork of ggml-org/whisper.cpp for gfx906 on ROCm 10. Fork-only code: `--lazy-load
 
 ## Branches and pull requests
 
-The owner's rule, 2026-12-25:
+The owner's rule, 2026-12-25: **`handoff` is the place to work from. Finished work goes from `handoff` to `master`.**
 
-- **Start from `handoff`.** Make a new branch from it and open your pull request into `handoff`, not `master`.
-- **Local models build this project from now on.** Claude is no longer on it day to day, and joins only when the owner asks.
-- **The owner merges into `handoff`**, unless the owner has told you that you may. While one pull request waits, take the next
-  task on its own branch from `handoff`. If it needs the waiting work, branch from that work and say so in the pull request.
-- **`master` gets only what the owner has approved.** `handoff` can hold work that is not approved yet, so an approved pull
-  request goes there with its own commits only, on a pull request of its own. After that, `master` is merged back into `handoff`.
-  Do this only when the owner asks you to. Keep each pull request to one change, so it stays easy.
-- Never push straight to `handoff` or `master`, and never go around the review rule.
+- **Local models build this project from now on.** Claude joins only when the owner asks.
+- **Working:** make a branch from `handoff` for each task. Merge it into `handoff` yourself and push, with no need to wait for
+  anyone. Half-done work may sit there, but it must not break the build or the tests. Never force-push `handoff`.
+- **Finished** means the whole task is done and its tests pass. Then open a pull request into `master`. **The owner merges it.** Never
+  push to `master`, never merge into it yourself, and never go around the review rule.
+- **Keep half-done work out of that pull request.** Do not open it from `handoff` itself, because that would bring everything in
+  `handoff` along. Make a clean branch and copy over only the finished task's commits:
+
+  ```bash
+  git fetch origin
+  git log --oneline --no-merges origin/master..origin/handoff   # find the task's commits
+  git checkout -b finished/<task> origin/master
+  git cherry-pick -x <commit> <commit>                       # oldest first
+  git diff --stat origin/master                                 # only this task's files may show
+  ```
+
+  Run the tests again on this branch, then push it. If a commit does not apply because it needs other unfinished work, finish
+  that work first. To make this easy, name the task in every commit message, and put changes to this file in commits
+  of their own.
+- **An upstream sync is different:** it is a merge commit, so do not cherry-pick it. Do it on its own branch from `master`, open the
+  pull request from there, and merge that same branch into `handoff`.
+- **After the owner merges,** bring `handoff` level: `git checkout handoff && git pull && git merge origin/master`, then push.
 
 ## Next tasks, in order
 
