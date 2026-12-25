@@ -2,6 +2,8 @@
 
 State on 2026-12-24.
 
+**Which branch to start from:** `handoff`. Pull requests go into `handoff` too, see "Branches and pull requests". `master` holds what the owner has approved.
+
 ## What this is
 
 Fork of ggml-org/whisper.cpp for gfx906 on ROCm 10. Fork-only code: `--lazy-load`, `--idle-timeout`, `POST /unload`, a correct `GET /health` in `examples/server/server.cpp`, and the max-ilp compiler flag for HIP. Default branch: `master`.
@@ -10,6 +12,17 @@ Fork of ggml-org/whisper.cpp for gfx906 on ROCm 10. Fork-only code: `--lazy-load
 
 - `master` = `8b33588a9`, synced to upstream `c331e9c` on 2026-12-12. It was 0 commits behind on 2026-12-20. No open pull requests.
 - **The GPU path has never been run on gfx906.** The load/unload lifecycle was tested on CPU only.
+
+## Branches and pull requests
+
+The owner's rule, 2026-12-25:
+
+- **Start from `handoff`.** Make a new branch from it and open your pull request into `handoff`, not `master`.
+- **Claude merges, local models do not.** Claude merges pull requests into `handoff`, and the next work builds on that.
+- **`master` gets only what the owner has approved.** Claude takes an approved pull request there, then brings `handoff` level
+  with `master` again. `handoff` can hold work that is not approved yet, so approving one pull request does not move the rest of
+  it: Claude carries over only that pull request's own commits. Keep each pull request to one change, so this stays easy.
+- Never push straight to `handoff` or `master`, and never go around the review rule.
 
 ## Next tasks, in order
 
