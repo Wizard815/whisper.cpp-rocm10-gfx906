@@ -18,10 +18,12 @@ Fork of ggml-org/whisper.cpp for gfx906 on ROCm 10. Fork-only code: `--lazy-load
 The owner's rule, 2026-12-25:
 
 - **Start from `handoff`.** Make a new branch from it and open your pull request into `handoff`, not `master`.
-- **Claude merges, local models do not.** Claude merges pull requests into `handoff`, and the next work builds on that.
-- **`master` gets only what the owner has approved.** Claude takes an approved pull request there, then brings `handoff` level
-  with `master` again. `handoff` can hold work that is not approved yet, so approving one pull request does not move the rest of
-  it: Claude carries over only that pull request's own commits. Keep each pull request to one change, so this stays easy.
+- **Local models build this project from now on.** Claude is no longer on it day to day, and joins only when the owner asks.
+- **The owner merges into `handoff`**, unless the owner has told you that you may. While one pull request waits, take the next
+  task on its own branch from `handoff`. If it needs the waiting work, branch from that work and say so in the pull request.
+- **`master` gets only what the owner has approved.** `handoff` can hold work that is not approved yet, so an approved pull
+  request goes there with its own commits only, on a pull request of its own. After that, `master` is merged back into `handoff`.
+  Do this only when the owner asks you to. Keep each pull request to one change, so it stays easy.
 - Never push straight to `handoff` or `master`, and never go around the review rule.
 
 ## Next tasks, in order
