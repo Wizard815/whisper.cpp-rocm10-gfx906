@@ -91,6 +91,19 @@ curl 127.0.0.1:8080/load \
 -F model="<path-to-model-file>"
 ```
 
+If the file cannot be loaded, the server answers 500 and stays up with no model loaded.
+
+**/unload** (frees the model, the server stays up; the next `/inference` loads `--model` again)
+```
+curl -X POST 127.0.0.1:8080/unload
+```
+
+`--lazy-load` starts the server with no model loaded, and `--idle-timeout N` unloads the model after N seconds
+without use.
+
+**/health** answers 200 `{"status":"ok"}` with a model loaded, and 503 with `{"status":"unloaded"}` or
+`{"status":"loading model"}` otherwise.
+
 ## Load testing with k6
 
 > **Note:** Install [k6](https://k6.io/docs/get-started/installation/) before running the benchmark script.

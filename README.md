@@ -31,6 +31,19 @@
 > Build: `cmake -B build -DGGML_HIP=1 -DAMDGPU_TARGETS=gfx906 && cmake --build build --target whisper-server`
 > against `zenth815/rocm10-gfx906:sdk`.
 >
+> **gfx906 notes (Jan 2027 update):**
+>
+> - Up to date with upstream `ggml-org/whisper.cpp` master at `c331e9c` (checked 2027-01-01).
+> - `whisper-server` lifecycle fixes, each checked on CPU with `ggml-tiny.bin`:
+>   - `curl -X POST /unload` answers at once. It used to hang until the client gave up, because the
+>     request has no body and no `Content-Length`.
+>   - `POST /load` with a missing model or path leaves `/health` as it was. It used to report
+>     `loading model` from then on, with the old model still loaded and working.
+>   - `POST /load` with a file that fails to load answers 500 and leaves the server up with nothing
+>     loaded. It used to end the whole server process.
+>   - An `/inference` request without a `file` no longer loads the model before it is refused.
+>   - Stopping the server with `--idle-timeout` set no longer waits up to 5 seconds.
+>
 > **gfx906 notes (Nov 2026 update):**
 >
 > - Merged upstream `ggml-org/whisper.cpp` master at `092fa109` (331 commits). No conflicts; the

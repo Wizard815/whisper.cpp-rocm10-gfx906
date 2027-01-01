@@ -8,6 +8,7 @@
 #include <cfloat>
 #include <chrono>
 #include <cmath>
+#include <condition_variable>
 #include <cstdio>
 #include <fstream>
 #include <sstream>
@@ -18,6 +19,7 @@
 #include <csignal>
 #include <atomic>
 #include <functional>
+#include <mutex>
 #include <cstdlib>
 #if defined (_WIN32)
 #include <windows.h>
@@ -881,6 +883,17 @@ int main(int argc, char ** argv) {
         struct ScopeExit { std::function<void()> fn; ~ScopeExit() { fn(); } };
         ScopeExit touch_on_exit{touch_last_used};
 
+        // first check user requested fields of the request
+        if (!req.has_file("file"))
+        {
+            fprintf(stderr, "error: no 'file' field in the request\n");
+            const std::string error_resp = "{\"error\":\"no 'file' field in the request\"}";
+            res.status = 400;
+            res.set_content(error_resp, "application/json");
+            return;
+        }
+        auto audio_file = req.get_file_value("file");
+
         // router-mode: nothing loaded yet (either --lazy-load at startup, or a prior
         // /unload) - auto-load the default --model path, same as llama-server's
         // on-demand model loading. POST /load first if you want a different model.
@@ -899,17 +912,6 @@ int main(int argc, char ** argv) {
             whisper_ctx_init_openvino_encoder(ctx, nullptr, default_params.openvino_encode_device.c_str(), nullptr);
             state.store(SERVER_STATE_READY);
         }
-
-        // first check user requested fields of the request
-        if (!req.has_file("file"))
-        {
-            fprintf(stderr, "error: no 'file' field in the request\n");
-            const std::string error_resp = "{\"error\":\"no 'file' field in the request\"}";
-            res.status = 400;
-            res.set_content(error_resp, "application/json");
-            return;
-        }
-        auto audio_file = req.get_file_value("file");
 
         whisper_params params = default_params;
         get_req_parameters(req, params);
@@ -1258,7 +1260,6 @@ int main(int argc, char ** argv) {
         // (a large model load could itself take a while).
         struct ScopeExit { std::function<void()> fn; ~ScopeExit() { fn(); } };
         ScopeExit touch_on_exit{touch_last_used};
-        state.store(SERVER_STATE_LOADING_MODEL);
         if (!req.has_file("model"))
         {
             fprintf(stderr, "error: no 'model' field in the request\n");
@@ -1277,16 +1278,24 @@ int main(int argc, char ** argv) {
             return;
         }
 
+        // the request is valid: only now does the server stop being ready. A rejected request above
+        // leaves the loaded model, and what /health reports, as they were.
+        state.store(SERVER_STATE_LOADING_MODEL);
+
         // clean up
         whisper_free(ctx);
 
         // whisper init
         ctx = whisper_init_from_file_with_params(model.c_str(), cparams);
 
-        // TODO perhaps load prior model here instead of exit
+        // the prior model is already freed: stay up with nothing loaded, as after /unload
         if (ctx == nullptr) {
-            fprintf(stderr, "error: model init  failed, no model loaded must exit\n");
-            exit(1);
+            state.store(SERVER_STATE_UNLOADED);
+            fprintf(stderr, "error: failed to load model '%s', no model is loaded now\n", model.c_str());
+            const std::string error_resp = "{\"error\":\"failed to load model, no model is loaded now\"}";
+            res.status = 500;
+            res.set_content(error_resp, "application/json");
+            return;
         }
 
         // initialize openvino encoder. this has no effect on whisper.cpp builds that don't have OpenVINO configured
@@ -1299,7 +1308,16 @@ int main(int argc, char ** argv) {
         // check if the model is in the file system
     });
 
-    svr->Post(sparams.request_path + "/unload", [&](const Request &, Response &res){
+    // Registered with a content reader because a plain `curl -X POST` sends neither a Content-Length nor a
+    // body, and httplib's ordinary POST route then waits for the client to hang up before it calls the handler.
+    svr->Post(sparams.request_path + "/unload", [&](const Request &req, Response &res, const ContentReader &read_content){
+        // nothing in a body matters here, but one that was sent has to be read
+        auto discard = [](const char *, size_t) { return true; };
+        if (req.is_multipart_form_data()) {
+            read_content([](const MultipartFormData &) { return true; }, discard);
+        } else if (req.has_header("Content-Length") || req.has_header("Transfer-Encoding")) {
+            read_content(discard);
+        }
         std::lock_guard<std::mutex> lock(whisper_mutex);
         if (ctx != nullptr) {
             whisper_print_timings(ctx);
@@ -1435,12 +1453,21 @@ int main(int argc, char ** argv) {
     // is the ongoing "nobody's used it in --idle-timeout seconds, free it" policy.
     // Polls every 5s rather than sleeping for the full timeout so a short-lived
     // --idle-timeout doesn't leave the model resident noticeably longer than asked.
+    // The wait is on a condition variable so that shutdown does not have to sit out a poll.
+    std::mutex idle_mutex;
+    std::condition_variable idle_cv;
+    bool idle_stop = false;
     std::thread idle_monitor([&] {
         if (sparams.idle_timeout <= 0) {
             return;
         }
-        while (svr->is_running()) {
-            std::this_thread::sleep_for(std::chrono::seconds(5));
+        while (true) {
+            {
+                std::unique_lock<std::mutex> idle_lock(idle_mutex);
+                if (idle_cv.wait_for(idle_lock, std::chrono::seconds(5), [&] { return idle_stop; })) {
+                    return;
+                }
+            }
             std::lock_guard<std::mutex> lock(whisper_mutex);
             if (ctx == nullptr) {
                 continue;
@@ -1458,6 +1485,11 @@ int main(int argc, char ** argv) {
     });
 
     t.join();
+    {
+        std::lock_guard<std::mutex> idle_lock(idle_mutex);
+        idle_stop = true;
+    }
+    idle_cv.notify_all();
     idle_monitor.join();
 
 
