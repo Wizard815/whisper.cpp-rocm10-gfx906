@@ -43,6 +43,9 @@
 >     loaded. It used to end the whole server process.
 >   - An `/inference` request without a `file` no longer loads the model before it is refused.
 >   - Stopping the server with `--idle-timeout` set no longer waits up to 5 seconds.
+> - Status: `whisper-server`, `whisper-cli` and `whisper-bench` build for gfx906 with ROCm 7.2.4, no
+>   warnings, max-ilp on all 153 HIP files, and the binaries fall back to the CPU with no card present.
+>   Not rebuilt against the ROCm 10 SDK image, and still **not run on real gfx906 hardware**.
 >
 > **gfx906 notes (Nov 2026 update):**
 >
